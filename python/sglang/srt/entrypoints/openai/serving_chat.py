@@ -268,6 +268,14 @@ class OpenAIServingChat(OpenAIServingBase):
         # Process messages and apply chat template
         processed_messages = self._process_messages(request, is_multimodal)
 
+        # Detect whether the rendered prompt ends with an open <think> tag.
+        # This tells us if the model should start generating in reasoning mode.
+        # Some templates (e.g. Qwen3.5) inject a closed <think>\n\n</think>\n\n
+        # block by default, so force_reasoning should be False in that case.
+        request._prompt_has_open_think = self._detect_open_think_in_prompt(
+            processed_messages
+        )
+
         # Build sampling parameters
         sampling_params = request.to_sampling_params(
             stop=processed_messages.stop,
@@ -982,10 +990,7 @@ class OpenAIServingChat(OpenAIServingBase):
             reasoning_text = None
             reasoning_parser = self.reasoning_parser
             if reasoning_parser and request.separate_reasoning:
-                is_force_reasoning = (
-                    self.template_manager.force_reasoning
-                    or self._get_reasoning_from_request(request)
-                )
+                is_force_reasoning = self._should_force_reasoning(request)
                 try:
                     parser = ReasoningParser(
                         model_type=reasoning_parser,
@@ -1239,10 +1244,7 @@ class OpenAIServingChat(OpenAIServingBase):
     ) -> tuple[Optional[str], str]:
         """Process reasoning content in streaming response"""
         if index not in reasoning_parser_dict:
-            is_force_reasoning = (
-                self.template_manager.force_reasoning
-                or self._get_reasoning_from_request(request)
-            )
+            is_force_reasoning = self._should_force_reasoning(request)
             reasoning_parser_dict[index] = ReasoningParser(
                 self.reasoning_parser,
                 request.stream_reasoning,
@@ -1283,6 +1285,65 @@ class OpenAIServingChat(OpenAIServingBase):
             and request.reasoning_effort != "none"
         ):
             request.skip_special_tokens = False
+
+    def _detect_open_think_in_prompt(
+        self, processed_messages: MessageProcessingResult
+    ) -> Optional[bool]:
+        """Detect whether the rendered prompt ends with an open <think> tag.
+
+        Some model templates (e.g. Qwen3.5) inject a closed <think>\\n\\n</think>\\n\\n
+        block by default, while others (e.g. Qwen3) leave <think> open for the model
+        to generate thinking tokens. This distinction matters for the reasoning parser:
+        if the prompt already closed the thinking block, the parser should NOT start
+        in reasoning mode.
+
+        Returns:
+            True if the prompt ends with an open <think> tag (model should think).
+            False if the prompt ends with </think> (thinking already closed).
+            None if detection was not possible.
+        """
+        if not self.reasoning_parser:
+            return None
+
+        prompt_ids = processed_messages.prompt_ids
+        if isinstance(prompt_ids, list) and len(prompt_ids) > 0:
+            # Decode the tail of the prompt to check for <think> vs </think>.
+            # Use enough tokens to capture the pattern with surrounding whitespace.
+            tail_text = self.tokenizer_manager.tokenizer.decode(
+                prompt_ids[-10:], skip_special_tokens=False
+            )
+            stripped = tail_text.rstrip()
+            if stripped.endswith("<think>"):
+                return True
+            if stripped.endswith("</think>"):
+                return False
+
+        # For text prompts (multimodal path), check the text directly
+        prompt_text = processed_messages.prompt
+        if prompt_text:
+            stripped = prompt_text.rstrip()
+            if stripped.endswith("<think>"):
+                return True
+            if stripped.endswith("</think>"):
+                return False
+
+        return None
+
+    def _should_force_reasoning(self, request: ChatCompletionRequest) -> bool:
+        """Determine whether the reasoning parser should start in reasoning mode.
+
+        Prefers the prompt-level detection (set during template rendering) over
+        the heuristic-based approach, since the rendered prompt is the ground truth
+        for whether the model should start generating in reasoning mode.
+        """
+        prompt_signal = getattr(request, "_prompt_has_open_think", None)
+        if prompt_signal is not None:
+            return prompt_signal
+        # Fall back to heuristics when prompt detection is unavailable
+        return (
+            self.template_manager.force_reasoning
+            or self._get_reasoning_from_request(request)
+        )
 
     def _get_reasoning_from_request(self, request: ChatCompletionRequest) -> bool:
         """Judge whether the request needs reasoning for hybrid reasoning models
