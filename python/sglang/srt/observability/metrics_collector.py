@@ -409,12 +409,6 @@ class SchedulerMetricsCollector(_StatLoggerDIMixin):
         # =================================================================
         # Retract
         # =================================================================
-        # TODO maybe remove this old gauge in favor of the new counter
-        self.num_retracted_reqs = Gauge(
-            name="sglang:num_retracted_reqs",
-            documentation="The number of retracted requests.",
-            labelnames=labels.keys(),
-        )
         self.num_retracted_reqs_total = Counter(
             # The name is `requests` instead of `reqs` to avoid dup name error
             name="sglang:num_retracted_requests_total",
@@ -1250,7 +1244,6 @@ class SchedulerMetricsCollector(_StatLoggerDIMixin):
         self._log_gauge(self.spec_accept_rate, stats.spec_accept_rate)
 
         # Retract
-        self._log_gauge(self.num_retracted_reqs, stats.num_retracted_reqs)
         self._log_gauge(self.num_paused_reqs, stats.num_paused_reqs)
 
         # PD disaggregation
