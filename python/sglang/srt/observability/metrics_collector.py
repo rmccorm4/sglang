@@ -130,9 +130,6 @@ class SchedulerStats:
     # Scheduler policy
     new_token_ratio: float = 0.0
 
-    # CUDA graph
-    is_cuda_graph: int = 0
-
     # LoRA pool metrics
     lora_pool_slots_used: int = 0
     lora_pool_slots_total: int = 0
@@ -545,13 +542,6 @@ class SchedulerMetricsCollector(_StatLoggerDIMixin):
         # =================================================================
         # CUDA graph
         # =================================================================
-        # TODO maybe remove this old gauge in favor of the new counter
-        self.is_cuda_graph = Gauge(
-            name="sglang:is_cuda_graph",
-            documentation="Whether the batch is using CUDA graph.",
-            labelnames=labels.keys(),
-            multiprocess_mode="mostrecent",
-        )
         self.cuda_graph_passes_total = Counter(
             name="sglang:cuda_graph_passes_total",
             documentation="Total number of forward passes categorized by CUDA graph.",
@@ -1277,9 +1267,6 @@ class SchedulerMetricsCollector(_StatLoggerDIMixin):
 
         # Scheduler policy
         self._log_gauge(self.new_token_ratio, stats.new_token_ratio)
-
-        # CUDA graph
-        self._log_gauge(self.is_cuda_graph, stats.is_cuda_graph)
 
         # LoRA pool metrics
         if self.enable_lora:
